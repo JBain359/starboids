@@ -293,6 +293,8 @@ export default async function starboids(
   renderer.domElement.style.height = "100%";
   renderer.domElement.style.imageRendering = "auto"; // Do NOT use 'pixelated
 
+  await renderer.compileAsync(scene, camera);
+
   const registerClick = (event: any) => {
     const rect = renderer.domElement.getBoundingClientRect();
 
@@ -511,11 +513,29 @@ export default async function starboids(
 
       const newStarBody = generateRandomStarBody(pos, 3, 3 * Math.random());
       starBodies.push(newStarBody);
-      createStarBody(newStarBody, allStarBodies);
+      try {
+        const bodyMesh = createStarBody(newStarBody, allStarBodies, false);
+        planetShaderWarmupQueue = planetShaderWarmupQueue
+          .catch(() => undefined)
+          .then(async () => {
+            bodyMesh.visible = true;
+            // New planet lights change shader variants throughout the scene.
+            const shadersReady = renderer.compileAsync(scene, camera);
+            bodyMesh.visible = false;
+            await shadersReady;
+            bodyMesh.visible = true;
+          });
+        void planetShaderWarmupQueue.catch((error: unknown) => {
+          console.error("Failed to generate planet", error);
+        });
+      } catch (error) {
+        console.error("Failed to generate planet", error);
+      }
     }
   };
 
   const exploredStarBodies: StarBody[] = [];
+  let planetShaderWarmupQueue: Promise<void> = Promise.resolve();
   let animFrameId: number;
 
   const renderloop = () => {
@@ -552,6 +572,8 @@ export default async function starboids(
         index >= 0
           ? (starBodyChildren[index] as THREE.Group)
           : _uiDisplayObject;
+
+      if (!body.visible) continue;
 
       //pop-in
       if (body.scale.x != 1) {

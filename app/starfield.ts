@@ -7,6 +7,25 @@ import * as BufferGeometryUtils from "three/addons/utils/BufferGeometryUtils.js"
 import getRandomGodName from "./gods";
 
 const gltfLoader = new GLTFLoader();
+const createTerrainGeometry = (size: number, seaLevel: number) => {
+  const geometry = new THREE.IcosahedronGeometry(size, 3);
+  const positions = geometry.attributes.position;
+  const vertex = new THREE.Vector3();
+  const perlin = new ImprovedNoise();
+  const seaHeight = Math.random() * seaLevel;
+  const heightFactor = 0.25 * size;
+
+  for (let i = 0; i < positions.count; i++) {
+    vertex.fromBufferAttribute(positions, i).normalize();
+    const noise =
+      perlin.noise(vertex.x * 10, vertex.y * 10, vertex.z * 10) - seaHeight;
+    vertex.multiplyScalar(size + noise * heightFactor);
+    positions.setXYZ(i, vertex.x, vertex.y, vertex.z);
+  }
+
+  geometry.computeVertexNormals();
+  return geometry;
+};
 
 export default function getStarPoints({ numStars = 500, r = 2 } = {}) {
   function randomSpherePoint() {
@@ -94,7 +113,11 @@ export const createBoidMesh = (b: Boid, group: THREE.Group) => {
   group.add(boidMesh);
 };
 
-export const createStarBody = (body: StarBody, group: THREE.Object3D) => {
+export const createStarBody = (
+  body: StarBody,
+  group: THREE.Object3D,
+  visibleOnComplete = true,
+) => {
   const starName = getRandomGodName();
 
   const bodyMaterial = new THREE.MeshStandardMaterial({
@@ -109,6 +132,10 @@ export const createStarBody = (body: StarBody, group: THREE.Object3D) => {
   const bodyMesh = new THREE.Mesh(bodyGeometry, bodyMaterial);
   bodyMesh.name = body.name ?? starName;
   bodyMesh.userData.definition = body;
+  bodyMesh.position.copy(body.position);
+  bodyMesh.scale.multiplyScalar(0.0001);
+  bodyMesh.visible = false;
+  group.add(bodyMesh);
 
   const terrainMaterial = new THREE.MeshStandardMaterial({
     color: body.terrainColor,
@@ -117,43 +144,7 @@ export const createStarBody = (body: StarBody, group: THREE.Object3D) => {
     metalness: 0.6,
     roughness: 0.5,
   });
-  const terrainGeometry = new THREE.IcosahedronGeometry(body.size, 3);
-
-  // Prepare Perlin Noise generator
-  const perlin = new ImprovedNoise();
-  const positionAttribute = terrainGeometry.attributes.position;
-  const vertex = new THREE.Vector3();
-
-  const noiseScale = 10; // Frequency of bumps
-  const heightFactor = 0.25 * body.size; // Amplitude of terrain peaks
-
-  // Displace each vertex along its normal
-  const seaHeight = Math.random() * body.seaLevel; //uniformly descend each vertex into the sea
-  for (let i = 0; i < positionAttribute.count; i++) {
-    vertex.fromBufferAttribute(positionAttribute, i);
-
-    // Get normalized direction vector (normal from sphere center)
-    const normal = vertex.clone().normalize();
-
-    // Sample 3D noise at the vertex position
-    // perlin.noise returns -1.0 to 1.0
-    const noiseVal =
-      perlin.noise(
-        vertex.x * noiseScale,
-        vertex.y * noiseScale,
-        vertex.z * noiseScale,
-      ) - seaHeight;
-
-    // Displace original position outward along the normal
-    const displacement = body.size + noiseVal * heightFactor;
-    vertex.copy(normal).multiplyScalar(displacement);
-
-    // Write updated vector back to geometry
-    positionAttribute.setXYZ(i, vertex.x, vertex.y, vertex.z);
-  }
-
-  // Recalculate normals for correct lighting
-  terrainGeometry.computeVertexNormals();
+  const terrainGeometry = createTerrainGeometry(body.size, body.seaLevel);
   const terrainMesh = new THREE.Mesh(terrainGeometry, terrainMaterial);
   terrainMesh.name = starName + "terrain";
   terrainMesh.userData.definition = body;
@@ -174,8 +165,6 @@ export const createStarBody = (body: StarBody, group: THREE.Object3D) => {
   bodyMesh.add(atmoMesh);
   bodyMesh.add(terrainMesh);
 
-  bodyMesh.position.copy(body.position);
-
   const starLight = new THREE.PointLight(
     body.color,
     body.lightIntensity * 2,
@@ -194,7 +183,7 @@ export const createStarBody = (body: StarBody, group: THREE.Object3D) => {
 
   bodyMesh.add(starLight);
 
-  body.orbitingBodies.forEach((orb) => {
+  for (const orb of body.orbitingBodies) {
     const pivot = new THREE.Group();
 
     pivot.userData.orbitable = true;
@@ -212,10 +201,9 @@ export const createStarBody = (body: StarBody, group: THREE.Object3D) => {
       [moon.name]: moon,
       ...bodyMesh.userData.bodies,
     };
-  });
+  }
 
-  bodyMesh.scale.multiplyScalar(0.0001);
-  group.add(bodyMesh);
+  bodyMesh.visible = visibleOnComplete;
   return bodyMesh;
 };
 
